@@ -14,14 +14,17 @@
 <body class="bg-slate-900 font-sans min-h-screen text-slate-100">
 
   <header class="bg-slate-800 text-white p-4 shadow-xl border-b border-slate-700 sticky top-0 z-50">
-    <div class="max-w-4xl mx-auto flex justify-between items-center">
+    <div class="max-w-4xl mx-auto flex justify-between items-center gap-2">
       <h1 onclick="showView('dashboard')" class="text-xl font-black tracking-wider flex items-center gap-2.5 text-indigo-400 cursor-pointer">
         PIXELWISSEN
       </h1>
-      <div class="flex items-center gap-4">
+      <div class="flex items-center gap-2 sm:gap-4">
         <div class="bg-slate-950 border border-yellow-500/50 px-3.5 py-1.5 rounded-full text-yellow-400 font-bold flex items-center gap-2 shadow-inner text-sm">
           <span id="coin-count">0</span> Münzen
         </div>
+        <button id="sync-btn" onclick="manualSync()" title="Stand aus der Cloud aktualisieren" class="bg-slate-700 hover:bg-slate-600 text-slate-200 text-xs px-2.5 py-1.5 rounded-lg border border-slate-500 font-medium transition">
+          🔄
+        </button>
         <button onclick="toggleParentModal()" class="bg-slate-700 hover:bg-slate-600 text-slate-200 text-xs px-3 py-1.5 rounded-lg border border-slate-500 font-medium transition">
           🔒 Eltern-Bereich
         </button>
@@ -287,7 +290,10 @@
       const target = document.getElementById('view-' + viewName);
       if(target) {
         target.classList.remove('hidden');
-        if(viewName === 'dashboard') renderApp();
+        if(viewName === 'dashboard') {
+          renderApp();
+          loadData();
+        }
       }
     }
 
@@ -772,9 +778,31 @@
       renderApp(); 
     }
 
-    function saveData() { localStorage.setItem('pixelwissen_data', JSON.stringify(appData)); }
+    async function manualSync() {
+      const btn = document.getElementById('sync-btn');
+      if (btn) btn.classList.add('animate-spin');
+      await loadData();
+      if (btn) btn.classList.remove('animate-spin');
+    }
+
+    async function saveData() {
+      localStorage.setItem('pixelwissen_data', JSON.stringify(appData));
+      try {
+        await fetch('/.netlify/functions/sync-state', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            coins: appData.coins,
+            wishes: appData.wishes || [],
+            history: appData.history || {}
+          })
+        });
+      } catch (e) {
+        console.warn('Cloud-Sync beim Speichern vorübergehend nicht erreichbar:', e);
+      }
+    }
     
-    function loadData() {
+    async function loadData() {
       const defaultData = { coins: 50, pin: "511201", wishes: [], history: {} };
       const s = localStorage.getItem('pixelwissen_data');
       if(s) {
@@ -782,13 +810,31 @@
           const parsed = JSON.parse(s);
           appData = { ...defaultData, ...parsed };
         } catch(e) {
-          appData = defaultData;
+          appData = { ...defaultData };
         }
       } else {
-        appData = defaultData;
+        appData = { ...defaultData };
       }
       appData.pin = "511201";
       renderApp();
+
+      try {
+        const res = await fetch('/.netlify/functions/sync-state', { method: 'GET' });
+        if (res.ok) {
+          const remote = await res.json();
+          appData = {
+            ...appData,
+            coins: typeof remote.coins === 'number' ? remote.coins : appData.coins,
+            wishes: Array.isArray(remote.wishes) ? remote.wishes : appData.wishes,
+            history: remote.history && typeof remote.history === 'object' ? remote.history : appData.history,
+            pin: "511201"
+          };
+          localStorage.setItem('pixelwissen_data', JSON.stringify(appData));
+          renderApp();
+        }
+      } catch (e) {
+        console.warn('Cloud-Sync beim Laden nicht erreichbar, nutze lokale Daten:', e);
+      }
     }
   </script>
 </body>
